@@ -13,7 +13,6 @@ import os
 import shutil
 import threading
 import time
-import traceback
 from collections import deque
 
 from .menu import formato, texto
