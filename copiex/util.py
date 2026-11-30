@@ -169,9 +169,26 @@ def resumen_origenes(origenes, maximo: int = 3) -> str:
     extra = len(origenes) - maximo
     if extra > 0:
         lista += " " + formato("ventana.y_mas", n=extra)
+    # «N elementos desde {carpeta}» solo tiene sentido si todos los orígenes
+    # comparten carpeta. Si vienen de sitios distintos, usar el primero
+    # engañaba (parecía que los demás también estaban ahí). Se muestra el
+    # ancestro común cuando aporta información (p. ej. ~/Descargas, ~…) y,
+    # si el ancestro cae en la raíz, «varias carpetas».
+    directorios = {os.path.dirname(os.path.abspath(p)) for p in origenes}
+    if len(directorios) == 1:
+        carpeta = short_path(next(iter(directorios)))
+    else:
+        try:
+            común = os.path.commonpath(list(directorios))
+        except ValueError:
+            común = ""
+        if común and común != "/":
+            carpeta = short_path(común)
+        else:
+            carpeta = "varias carpetas"
     return formato(
         "ventana.varios_origenes",
         n=len(origenes),
-        carpeta=os.path.dirname(short_path(origenes[0])),
+        carpeta=carpeta,
         lista=lista,
     )
