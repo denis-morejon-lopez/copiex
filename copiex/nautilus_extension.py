@@ -131,7 +131,8 @@ _TEXTO_DEFECTO = {
     ),
     "destinos_titulo": "Destinos de la copia",
     "destinos_ayuda": (
-        "Esta carpeta es el primer destino. Añade los demás y pulsa «Finalizar selección»."
+        "Esta carpeta es el primer destino. Añade los demás y pulsa "
+        "«Finalizar selección»."
     ),
     "anadir_destino": "Añadir otro destino",
     "finalizar_seleccion": "Finalizar selección",
@@ -720,14 +721,14 @@ def _uris_del_portapapeles(texto: str, mime: str = "") -> list:
     if not texto:
         return []
     lineas = [
-        l.strip()
-        for l in texto.splitlines()
-        if l.strip() and not l.strip().startswith("#")
+        lin.strip()
+        for lin in texto.splitlines()
+        if lin.strip() and not lin.strip().startswith("#")
     ]
     mime = (mime or "").lower()
     if lineas and lineas[0].lower() in ACCIONES + (MIME_ANTIGUO,):
         lineas = lineas[1:]  # cabecera de acción
-    uris = [l for l in lineas if l.lower().startswith(("file://", "mtp://"))]
+    uris = [lin for lin in lineas if lin.lower().startswith(("file://", "mtp://"))]
     if mime in (MIME_COPIADOS, MIME_URIS, MIME_ANTIGUO):
         return uris
     # texto plano: solo vale si no sobra nada (una ruta suelta no es una copia)
