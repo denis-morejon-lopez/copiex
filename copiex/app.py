@@ -40,6 +40,11 @@ from .window import VentanaCopias  # noqa: E402
 
 log = logging.getLogger(__name__)
 
+# Tope de copias recordadas para no repetir la alerta sonora. Al superarlo se
+# descarta la más antigua: en la práctica nadie completa 500 copias en una
+# sesión, pero así el conjunto tiene un tamaño máximo conocido.
+TOPE_SONADAS = 500
+
 
 class Aplicacion(Adw.Application):
     def __init__(self, *, application_id=APP_ID, db_ruta=None,
@@ -58,7 +63,13 @@ class Aplicacion(Adw.Application):
         self.ipc = None
         self.bandeja = None
         self.vigilante = None
-        self._sonadas = set()  # copias cuyo final ya se ha avisado con sonido
+        # dict en vez de set: en Python 3.7+ conserva el orden de inserción,
+        # así el más antiguo es `next(iter(...))` y se puede descartar en O(1)
+        # sin que el conjunto crezca sin límite.
+        self._sonadas: dict[int, None] = {}
+        # Idempotencia del cierre: si la acción «Salir» se activa dos veces,
+        # la segunda no vuelve a tocar recursos ya cerrados.
+        self._saliendo = False
 
     # ------------------------------------------------------------------
     def do_startup(self):
@@ -206,9 +217,13 @@ class Aplicacion(Adw.Application):
         GLib.idle_add(self._aplicar_cambio, op)
 
     def _aplicar_cambio(self, op):
-        # Una sola alerta por copia, y solo al completarse (requerimiento 9)
+        # Una sola alerta por copia, y solo al completarse (requerimiento 9).
+        # `_sonadas` está acotado: al superar TOPE_SONADAS se descarta la más
+        # antigua, así que no crece sin límite durante sesiones largas.
         if op.estado == "done" and op.id not in self._sonadas:
-            self._sonadas.add(op.id)
+            self._sonadas[op.id] = None
+            if len(self._sonadas) > TOPE_SONADAS:
+                del self._sonadas[next(iter(self._sonadas))]
             reproducir()
         if self.ventana is not None:
             self.ventana.actualizar(op)
@@ -222,9 +237,12 @@ class Aplicacion(Adw.Application):
         if comando == "log":
             # La extensión de Nautilus no tiene dónde escribir: sus trazas se
             # recogen aquí para que todo quede en el mismo copiex.log.
-            texto = str(mensaje.get("texto") or "").strip()[:1000]
-            if texto:
-                log.info("Nautilus: %s", texto)
+            # La local se llama `texto_log` (no `texto`) para no sombrear la
+            # función `texto` importada arriba; de lo contrario, la rama `copy`
+            # caería en UnboundLocalError al construir el mensaje de error.
+            texto_log = str(mensaje.get("texto") or "").strip()[:1000]
+            if texto_log:
+                log.info("Nautilus: %s", texto_log)
             return {"ok": True}
         log.debug("IPC: %s", mensaje)
         if comando == "ping":
@@ -349,6 +367,11 @@ class Aplicacion(Adw.Application):
 
     # ------------------------------------------------------------------
     def salir(self, *_args):
+        # Idempotente: la acción «Salir» puede activarse más de una vez en el
+        # mismo cierre. La primera limpieza es la buena; las siguientes salen.
+        if self._saliendo:
+            return False
+        self._saliendo = True
         log.info("Saliendo: se pausan las copias en curso")
         try:
             if self.vigilante is not None:
@@ -359,6 +382,13 @@ class Aplicacion(Adw.Application):
                 self.ipc.cerrar()
             if self.bandeja is not None:
                 self.bandeja.destruir()
+                # La bandeja ya desregistró sus objetos D-Bus; se suelta la
+                # referencia para que _visibilidad_cambiada() salga por su
+                # guarda `if self.bandeja is None: return` cuando GTK destruya
+                # la ventana y emita notify::visible. Sin esto, cambiar_etiqueta
+                # intentaría emit_signal sobre un path D-Bus ya inexistente y
+                # dejaría una traza en el log al cerrar.
+                self.bandeja = None
             if self.store is not None:
                 self.store.cerrar()
         finally:
