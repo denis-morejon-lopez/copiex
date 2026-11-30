@@ -63,6 +63,9 @@ class Store:
         os.makedirs(os.path.dirname(ruta), exist_ok=True)
         self.ruta = ruta
         self._lock = threading.RLock()
+        # Una vez cerrado el store, los hilos de copia que aún estén vivos no
+        # deben tocar la conexión: se sale sin hacer nada.
+        self._cerrado = False
         self._conn = sqlite3.connect(ruta, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -121,6 +124,8 @@ class Store:
 
     def actualizar(self, op_id, *, copiados=None, archivos=None,
                    total_bytes=None, total_archivos=None):
+        if self._cerrado:
+            return
         campos, valores = [], []
         if copiados is not None:
             campos.append("copiados_bytes = ?")
@@ -148,6 +153,8 @@ class Store:
     def actualizar_destino(self, op_id, ruta, *, copiados=None, archivos=None,
                           total_bytes=None, total_archivos=None, estado=None,
                           error=None):
+        if self._cerrado:
+            return
         campos, valores = [], []
         if copiados is not None:
             campos.append("copiados_bytes = ?")
@@ -192,6 +199,8 @@ class Store:
     def marcar(self, op_id, estado, error=None, manual=None):
         """Actualiza el estado. Con `manual` se guarda si la pausa la pidió el
         usuario (no debe reanudarse sola) o si vino de un cierre o un fallo."""
+        if self._cerrado:
+            return
         if estado not in ESTADOS:
             raise ValueError(f"Estado desconocido: {estado}")
         campos = ["estado = ?", "error = ?", "actualizado = ?"]
@@ -232,6 +241,7 @@ class Store:
 
     def cerrar(self):
         with self._lock:
+            self._cerrado = True
             try:
                 self._conn.close()
             except sqlite3.Error:
