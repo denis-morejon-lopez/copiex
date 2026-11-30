@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from gi.repository import Adw, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gio, Gtk, Pango
 
 from .engine import texto_espera
 from .menu import formato, texto
@@ -109,14 +109,40 @@ class VentanaCopias(Adw.ApplicationWindow):
     # filas
     # ------------------------------------------------------------------
     def sincronizar(self, operaciones):
-        """Ajusta la lista al estado actual del motor."""
+        """Ajusta la lista al estado actual del motor.
+
+        Solo se crean o destruyen las filas que cambian; el resto se queda
+        donde estaba. Antes se reconstruía la lista entera cada vez que
+        aparecía o desaparecía una copia, y con veinte o treinta copias en
+        marcha el parpadeo se notaba. Ahora solo se tocan las filas afectadas.
+        """
         ops = sorted(
             (o for o in operaciones if o.id not in self._eliminadas),
             key=lambda o: o.id,
             reverse=True,
         )
-        if {o.id for o in ops} != set(self._filas):
+        ids_actuales = {o.id for o in ops}
+        ids_en_pantalla = set(self._filas)
+        ids_nuevos = ids_actuales - ids_en_pantalla
+        ids_borrados = ids_en_pantalla - ids_actuales
+
+        # Caso raro: aparecen IDs por debajo del máximo actual (p. ej. al
+        # recuperar el historial). Reconstruir de golpe es más simple y deja
+        # el orden coherente con el sort; en el caso normal (IDs nuevos más
+        # altos que los existentes) no se reconstruye nada.
+        if ids_nuevos and ids_en_pantalla and min(ids_nuevos) < max(ids_en_pantalla):
             self._reconstruir(ops)
+        else:
+            for op_id in ids_borrados:
+                fila = self._filas.pop(op_id, None)
+                if fila is not None:
+                    self._lista.remove(fila["row"])
+            # Se recorre en orden ascendente y se añaden al final: así el
+            # resultado queda igual que si se reconstruyera toda la lista.
+            for op in reversed(ops):
+                if op.id in ids_nuevos:
+                    self._fila_de(op, -1)
+
         for op in ops:
             fila = self._filas.get(op.id)
             if fila is not None:
@@ -137,7 +163,7 @@ class VentanaCopias(Adw.ApplicationWindow):
         for op in ops:  # los más recientes primero
             self._fila_de(op)
 
-    def _fila_de(self, op):
+    def _fila_de(self, op, posicion=0):
         row = Gtk.ListBoxRow()
         caja = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
         caja.set_margin_top(14)
@@ -167,7 +193,7 @@ class VentanaCopias(Adw.ApplicationWindow):
             orientation=Gtk.Orientation.VERTICAL, spacing=1
         )
         if varios:
-            for destino in op.destinos:
+            for _ in op.destinos:
                 linea = Gtk.Label(xalign=0, css_classes=["caption", "dim-label"])
                 linea.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
                 caja_destinos.append(linea)
@@ -201,7 +227,7 @@ class VentanaCopias(Adw.ApplicationWindow):
         caja.append(datos)
         caja.append(controles)
         row.set_child(caja)
-        self._lista.insert(row, 0)
+        self._lista.insert(row, posicion)
 
         fila = {
             "row": row,
